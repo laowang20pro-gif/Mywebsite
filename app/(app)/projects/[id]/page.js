@@ -1,21 +1,19 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { supabase } from '../../../../lib/supabase';
 import { useAuth } from '../../../../lib/auth';
 import { fld, Field, CATS } from '../../../../lib/ui';
-import { Pickers } from '../../../../lib/Pickers';
+import { PromptEditor } from '../../../../lib/PromptEditor';
 import { resolve, source, makeVideo, suggestPrompt } from '../../../../lib/gen';
 
 const sm = { minHeight: 32, padding: '2px 10px' };
-const ASPECTS = ['9:16', '16:9', '1:1'];
 const rowBtn = (danger) => ({ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, borderBottom: '1px solid var(--line)', padding: '12px 4px', fontSize: 16, cursor: 'pointer', color: danger ? 'var(--danger)' : 'var(--ink)' });
 const Item = ({ onClick, danger, children }) => <button style={rowBtn(danger)} onClick={onClick}>{children}</button>;
 
 export default function ProjectDetail() {
   const { id } = useParams();
-  const router = useRouter();
   const { user, ready, requireLogin } = useAuth();
   const [project, setProject] = useState(undefined);
   const [gs, setGs] = useState({});
@@ -26,11 +24,10 @@ export default function ProjectDetail() {
   const [run, setRun] = useState({});
   const [fail, setFail] = useState({});
   const [msg, setMsg] = useState('');
-  const [menu, setMenu] = useState(false);
-  const [panel, setPanel] = useState(null); // 'edit' | 'params'
-  const [edit, setEdit] = useState(null);
   const [openEp, setOpenEp] = useState(null);
   const [epMenu, setEpMenu] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const filled = useRef(new Set());
 
   async function load() {
     const [p, e, s, a, v, g] = await Promise.all([
@@ -41,19 +38,33 @@ export default function ProjectDetail() {
       supabase.from('video_versions').select('*').eq('project_id', id).order('created_at', { ascending: false }),
       supabase.from('user_settings').select('settings').maybeSingle(),
     ]);
+    const list = (s.data || []).map((x) => ({ ...x, prompt_text: x.prompt_text || x.prompt?.content || '' }));
     setProject(p.data || null);
     setEps(e.data || []);
-    setShots((s.data || []).map((x) => ({ ...x, prompt_text: x.prompt_text || x.prompt?.content || '' })));
+    setShots(list);
     setAssets(a.data || []);
     setVers(v.data || []);
     setGs(g.data?.settings || {});
     const err = [e, s, a, v].find((r) => r.error);
     if (err) setMsg(err.error.message);
+    autoFill(list, e.data || [], a.data || []);
   }
   useEffect(() => {
     if (!ready) return;
     if (user) load(); else setProject(null);
   }, [user, ready, id]);
+
+  // 没有提示词的分镜，自动生成一条并保存
+  async function autoFill(list, epList, assetList) {
+    const need = list.filter((s) => !s.prompt_text.trim() && !filled.current.has(s.id));
+    need.forEach((s) => filled.current.add(s.id));
+    await Promise.all(need.map(async (s) => {
+      const names = assetList.filter((a) => (s.asset_ids || []).includes(a.id)).map((a) => a.name);
+      const t = await suggestPrompt({ title: s.title, synopsis: epList.find((x) => x.id === s.episode_id)?.synopsis, names });
+      patchShot(s.id, { prompt_text: t });
+      await saveShot(s.id, { prompt_text: t });
+    }));
+  }
 
   const ps = project?.settings || {};
   const hasVid = (s) => vers.some((v) => v.storyboard_id === s.id);
@@ -70,71 +81,11 @@ export default function ProjectDetail() {
   const namesOf = (s) => assets.filter((a) => (s.asset_ids || []).includes(a.id)).map((a) => a.name);
   const synopsisOf = (s) => eps.find((x) => x.id === s.episode_id)?.synopsis;
 
-  /* ---------- 项目级操作（三个点菜单） ---------- */
-  function setProjDefaults(patch) {
-    const settings = { ...ps, ...patch };
-    setProject({ ...project, settings });
-    supabase.from('projects').update({ settings }).eq('id', id);
-  }
-  async function saveProject() {
-    const { name, genre, aspect, style, episode_seconds, synopsis } = edit;
-    const { error } = await supabase.from('projects').update({
-      name: name.trim(), genre, aspect, style, synopsis,
-      episode_seconds: episode_seconds ? Number(episode_seconds) : null, updated_at: new Date().toISOString(),
-    }).eq('id', id);
-    setMsg(error ? error.message : '');
-    if (!error) setPanel(null);
-    load();
-  }
-  async function toggleArchive() {
-    const status = project.status === 'archived' ? 'active' : 'archived';
-    await supabase.from('projects').update({ status, updated_at: new Date().toISOString() }).eq('id', id);
-    router.push('/projects');
-  }
-  async function delProject() {
-    if (!confirm(`确定删除“${project.name}”？项目里的剧集、分镜和视频也会一起删除，无法恢复。`)) return;
-    await supabase.from('projects').delete().eq('id', id);
-    router.push('/projects');
-  }
-  async function copyProject() {
-    const p = project;
-    setMsg('复制中…');
-    const { data: np, error } = await supabase.from('projects').insert({
-      name: p.name + '（副本）', genre: p.genre, synopsis: p.synopsis, aspect: p.aspect, style: p.style,
-      episode_seconds: p.episode_seconds, settings: p.settings,
-    }).select().single();
-    if (error) return setMsg(error.message);
-    if (eps.length) {
-      const ne = (await supabase.from('episodes').insert(eps.map((e) => ({ project_id: np.id, number: e.number, title: e.title, synopsis: e.synopsis }))).select('id,number')).data || [];
-      const map = Object.fromEntries(eps.map((e) => [e.id, ne.find((x) => x.number === e.number)?.id]));
-      if (shots.length) {
-        await supabase.from('storyboards').insert(shots.map((s) => ({
-          project_id: np.id, episode_id: map[s.episode_id], number: s.number, title: s.title, duration: s.duration,
-          prompt: s.prompt, prompt_text: s.prompt_text, asset_ids: s.asset_ids, gen: s.gen,
-        })));
-      }
-    }
-    setMsg(`已复制，在项目列表里可以看到“${np.name}”（不复制已生成的视频）`);
-  }
-
-  /* ---------- 分镜与生成 ---------- */
-  function setShotGen(s, patch) {
-    const gen = { ...(s.gen || {}), ...patch };
-    patchShot(s.id, { gen });
-    saveShot(s.id, { gen });
-  }
   function tog(s, aid) {
     const ids = s.asset_ids || [];
     const next = ids.includes(aid) ? ids.filter((x) => x !== aid) : [...ids, aid];
     patchShot(s.id, { asset_ids: next });
     saveShot(s.id, { asset_ids: next });
-  }
-  async function aiPrompt(s) {
-    busyOn(s.id);
-    const t = await suggestPrompt({ title: s.title, synopsis: synopsisOf(s), names: namesOf(s) });
-    patchShot(s.id, { prompt_text: t });
-    await saveShot(s.id, { prompt_text: t });
-    busyOff(s.id);
   }
   async function genOne(shot) {
     busyOn(shot.id);
@@ -207,10 +158,11 @@ export default function ProjectDetail() {
           <button className="btn" style={sm} disabled={i === list.length - 1} onClick={() => move(s, 1, list)}>下移</button>
           <button className="btn d" style={sm} onClick={() => confirm('确定删除这个镜头？') && q(supabase.from('storyboards').delete().eq('id', s.id))}>删除</button>
         </div>
-        <Field label="提示词（用来生成视频）">
-          <textarea style={{ ...fld, minHeight: 80 }} value={s.prompt_text} placeholder="还没有提示词，点下面的“AI 生成提示词”，或自己写"
-            onChange={(e) => patchShot(s.id, { prompt_text: e.target.value })} onBlur={() => saveShot(s.id, { prompt_text: s.prompt_text })} />
-        </Field>
+        <div>
+          <div className="mute">提示词（自动生成，可以点“编辑”修改）</div>
+          <div style={{ whiteSpace: 'pre-wrap', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: 10, marginTop: 4, minHeight: 44 }}>{s.prompt_text || <span className="mute">提示词生成中…</span>}</div>
+        </div>
+        <div className="mute">生成参数：{eff.model.name} · {eff.quality} · {eff.duration} 秒{s.gen?.style ? ` · ${s.gen.style}` : ''}（模型来自{source('model', gs, ps, s.gen)}）</div>
         <details>
           <summary className="mute">引用素材（{(s.asset_ids || []).length}）</summary>
           <div className="row" style={{ marginTop: 8 }}>
@@ -220,12 +172,8 @@ export default function ProjectDetail() {
             ))}
           </div>
         </details>
-        <details>
-          <summary className="mute">生成参数：{eff.model.name} · {eff.quality} · {eff.duration} 秒（来自{source('model', gs, ps, s.gen)}）</summary>
-          <div style={{ marginTop: 8 }}><Pickers value={s.gen || {}} eff={eff} onChange={(patch) => setShotGen(s, patch)} /></div>
-        </details>
         <div className="row">
-          <button className="btn" disabled={busy} onClick={() => aiPrompt(s)}>AI 生成提示词</button>
+          <button className="btn" disabled={busy || !s.prompt_text} onClick={() => setEditing(s.id)}>编辑</button>
           <button className="btn p" disabled={busy} onClick={() => genAndReload(s)}>{busy ? '生成中…' : mine.length ? '生成新版本' : '生成视频'}</button>
           {fail[s.id] && <span className="err">失败：{fail[s.id]}，可以再点一次重试</span>}
         </div>
@@ -269,60 +217,21 @@ export default function ProjectDetail() {
   if (project === undefined) return <div className="empty">加载中…</div>;
   if (project === null) return <div className="empty">找不到这个项目。<br /><Link href="/projects" style={{ color: '#c7d2fe' }}>返回项目列表</Link></div>;
 
-  const setE = (k) => (e) => setEdit({ ...edit, [k]: e.target.value });
-  const archivedNow = project.status === 'archived';
+  const editShot = shots.find((x) => x.id === editing);
 
   return (
     <>
       <div className="row">
         <Link href="/projects" className="btn">返回</Link>
         <h1 className="g">{project.name}</h1>
-        <button className="btn" aria-label="更多操作" style={{ fontSize: 20, padding: '0 14px' }} onClick={() => setMenu(!menu)}>⋮</button>
       </div>
       <div className="mute">
-        {[project.genre, project.aspect, project.style].filter(Boolean).join(' · ')}{archivedNow && <span className="tag" style={{ marginLeft: 8 }}>已归档</span>}
+        {[project.genre, project.aspect, project.style].filter(Boolean).join(' · ')}{project.status === 'archived' && <span className="tag" style={{ marginLeft: 8 }}>已归档</span>}
         <div>{eps.length} 集 · {shots.length} 个分镜 · {count(shots)} 个已有视频</div>
       </div>
       {msg && <p className="err">{msg}</p>}
 
-      {menu && (
-        <div className="card" style={{ marginTop: 12, padding: '4px 14px' }}>
-          <Item onClick={() => { setEdit({ ...project }); setPanel('edit'); setMenu(false); }}>编辑项目</Item>
-          <Item onClick={() => { setPanel('params'); setMenu(false); }}>默认参数</Item>
-          <Item onClick={() => { setMenu(false); batch(shots, '批量生成整部'); }}>批量生成整部（已有 {count(shots)}）</Item>
-          <Item onClick={() => { setMenu(false); copyProject(); }}>复制项目</Item>
-          <Item onClick={toggleArchive}>{archivedNow ? '恢复项目' : '归档项目'}</Item>
-          <Item danger onClick={delProject}>删除项目</Item>
-        </div>
-      )}
-
-      {panel === 'edit' && edit && (
-        <div className="card" style={{ marginTop: 12, display: 'grid', gap: 8 }}>
-          <h3>编辑项目</h3>
-          <Field label="名称"><input style={fld} value={edit.name} onChange={setE('name')} /></Field>
-          <div className="row">
-            <div className="g"><Field label="题材"><input style={fld} value={edit.genre || ''} onChange={setE('genre')} /></Field></div>
-            <div className="g"><Field label="视觉风格"><input style={fld} value={edit.style || ''} onChange={setE('style')} /></Field></div>
-          </div>
-          <div className="row">
-            <div className="g"><Field label="画面比例"><select style={fld} value={edit.aspect || '9:16'} onChange={setE('aspect')}>{ASPECTS.map((a) => <option key={a}>{a}</option>)}</select></Field></div>
-            <div className="g"><Field label="单集时长（秒）"><input style={fld} type="number" min="0" value={edit.episode_seconds || ''} onChange={setE('episode_seconds')} /></Field></div>
-          </div>
-          <Field label="故事大纲"><textarea style={{ ...fld, minHeight: 80 }} value={edit.synopsis || ''} onChange={setE('synopsis')} /></Field>
-          <div className="row"><button className="btn p" onClick={saveProject}>保存</button><button className="btn" onClick={() => setPanel(null)}>取消</button></div>
-        </div>
-      )}
-
-      {panel === 'params' && (
-        <div className="card" style={{ marginTop: 12, display: 'grid', gap: 8 }}>
-          <h3>项目默认参数</h3>
-          <Pickers value={ps} eff={resolve(gs, ps, {})} onChange={setProjDefaults} />
-          <div className="mute">分镜没有单独设置时用这里。“跟随上级”就是用全局默认，在“设置”页修改。</div>
-          <div className="row"><button className="btn" onClick={() => setPanel(null)}>收起</button></div>
-        </div>
-      )}
-
-      <div className="mute" style={{ margin: '16px 0 8px' }}><span className="tag">演示模式</span> 视频是模拟的占位图，不花钱。</div>
+      <div className="mute" style={{ margin: '16px 0 8px' }}><span className="tag">演示模式</span> 视频和提示词改写都是模拟的，不花钱。</div>
       <div style={{ display: 'grid', gap: 8 }}>
         {eps.length === 0 && <div className="empty">还没有剧集，点下面的“新增一集”开始。</div>}
         {eps.map((ep) => {
@@ -359,7 +268,15 @@ export default function ProjectDetail() {
         })}
         <button className="btn p" onClick={addEp}>新增一集</button>
       </div>
+
+      {editShot && (
+        <PromptEditor
+          key={editShot.id}
+          shot={editShot} gs={gs} ps={ps}
+          onClose={() => setEditing(null)}
+          onSave={async (patch) => { patchShot(editShot.id, patch); await saveShot(editShot.id, patch); setEditing(null); }}
+        />
+      )}
     </>
   );
 }
-
