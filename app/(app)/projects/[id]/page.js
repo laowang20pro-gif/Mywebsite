@@ -4,15 +4,14 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { supabase } from '../../../../lib/supabase';
 import { useAuth } from '../../../../lib/auth';
-import { CATS, fld, Field } from '../../../../lib/ui';
+import { CATS } from '../../../../lib/ui';
 import { Menu } from '../../../../lib/Menu';
 import { Dialog } from '../../../../lib/Dialog';
 import { PromptEditor } from '../../../../lib/PromptEditor';
 import { EpisodeEditor } from '../../../../lib/EpisodeEditor';
 import { VideoCarousel } from '../../../../lib/VideoCarousel';
-import { Pickers } from '../../../../lib/Pickers';
 import { makeCover, uploadCoverFile, pickFile } from '../../../../lib/cover';
-import { resolve, source, makeVideo, suggestPrompt } from '../../../../lib/gen';
+import { resolve, makeVideo, suggestPrompt } from '../../../../lib/gen';
 
 const sm = { minHeight: 32, padding: '2px 10px' };
 const grad = 'linear-gradient(135deg,#312e81,#0f172a)';
@@ -34,7 +33,6 @@ export default function ProjectPage() {
   const [editing, setEditing] = useState(null);
   const [refFor, setRefFor] = useState(null);
   const [epEdit, setEpEdit] = useState(null);
-  const [assetView, setAssetView] = useState(null);
   const [msg, setMsg] = useState('');
 
   async function load() {
@@ -42,7 +40,7 @@ export default function ProjectPage() {
       supabase.from('projects').select('*').eq('id', id).single(),
       supabase.from('episodes').select('*').eq('project_id', id).order('number'),
       supabase.from('storyboards').select('*').eq('project_id', id).order('number'),
-      supabase.from('assets').select('id,name,category,images').order('name'),
+      supabase.from('assets').select('id,name,category').order('name'),
       supabase.from('video_versions').select('*').eq('project_id', id).order('created_at', { ascending: false }),
       supabase.from('user_settings').select('settings').maybeSingle(),
     ]);
@@ -109,40 +107,11 @@ export default function ProjectPage() {
     load();
   }
 
-  function epAssetList(list) {
-    const ids = [...new Set(list.flatMap((s) => s.asset_ids || []))];
-    return ids.map((aid) => assets.find((a) => a.id === aid)).filter(Boolean);
-  }
-  async function replaceAsset(ep, oldId, newId) {
-    const list = shotsOf(ep.id).filter((s) => (s.asset_ids || []).includes(oldId));
-    if (!list.length) return;
-    await Promise.all(list.map((s) => {
-      const next = s.asset_ids.map((x) => (x === oldId ? newId : x));
-      patchShot(s.id, { asset_ids: next });
-      return saveShot(s.id, { asset_ids: next });
-    }));
-    setAssetView(null);
-    setMsg(`已把本集 ${list.length} 个分镜里的素材换掉`);
-    load();
-  }
-
-  function setShotGen(s, patch) {
-    const gen = { ...(s.gen || {}), ...patch };
-    patchShot(s.id, { gen });
-    saveShot(s.id, { gen });
-  }
   function tog(s, aid) {
     const ids = s.asset_ids || [];
     const next = ids.includes(aid) ? ids.filter((x) => x !== aid) : [...ids, aid];
     patchShot(s.id, { asset_ids: next });
     saveShot(s.id, { asset_ids: next });
-  }
-  async function aiPrompt(s) {
-    busyOn(s.id);
-    const t = await suggestPrompt({ title: s.title, synopsis: synopsisOf(s), names: namesOf(s) });
-    patchShot(s.id, { prompt_text: t });
-    await saveShot(s.id, { prompt_text: t });
-    busyOff(s.id);
   }
   async function genOne(shot) {
     busyOn(shot.id);
@@ -165,7 +134,7 @@ export default function ProjectPage() {
   async function genAndReload(s) { await genOne(s); load(); }
   async function batch(list, label) {
     const todo = list.filter((s) => !hasVid(s));
-    if (!todo.length) return setMsg('没有需要生成的分镜：都已经有视频了。想重新生成，请点分镜里的“生成”。');
+    if (!todo.length) return setMsg('没有需要生成的分镜：都已经有视频了。想重新生成，请点分镜里的“生成新版本”。');
     if (!confirm(`${label}：将为 ${todo.length} 个还没有视频的分镜生成视频（演示）。已有视频的不会被覆盖。继续？`)) return;
     setMsg('');
     for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(genOne));
@@ -214,26 +183,9 @@ export default function ProjectPage() {
         ]} />
         <div style={{ position: 'relative', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 10px 46px', fontSize: 13, lineHeight: 1.7, whiteSpace: 'pre-wrap', minHeight: 80, cursor: s.prompt_text ? 'pointer' : 'default', minWidth: 0 }}
           onClick={() => s.prompt_text && setEditing(s.id)}>
-          {s.prompt_text || <span className="mute">还没有提示词，点下面的“AI 生成提示词”</span>}
+          {s.prompt_text || <span className="mute">还没有提示词，点右上角 ⋮ 里的“编辑”添加</span>}
           <button className="btn p" style={{ ...sm, position: 'absolute', right: 8, bottom: 8 }} disabled={busy}
-            onClick={(e) => { e.stopPropagation(); genAndReload(s); }}>{busy ? '生成中…' : '生成'}</button>
-        </div>
-        <details>
-          <summary className="mute">引用素材（{(s.asset_ids || []).length}）</summary>
-          <div className="row" style={{ marginTop: 8 }}>
-            {assets.length === 0 && <span className="mute">素材库还没有素材，<Link href="/assets" style={{ color: '#c7d2fe' }}>去添加</Link></span>}
-            {assets.map((a) => (
-              <button key={a.id} className={'btn' + ((s.asset_ids || []).includes(a.id) ? ' p' : '')} style={sm} onClick={() => tog(s, a.id)}>{CATS[a.category]}·{a.name}</button>
-            ))}
-          </div>
-        </details>
-        <details>
-          <summary className="mute">生成参数：{eff.model.name} · {eff.quality} · {eff.duration} 秒（来自{source('model', gs, ps, s.gen)}）</summary>
-          <div style={{ marginTop: 8, minWidth: 0 }}><Pickers value={s.gen || {}} eff={eff} onChange={(patch) => setShotGen(s, patch)} /></div>
-        </details>
-        <div className="row">
-          <button className="btn" style={sm} disabled={busy} onClick={() => aiPrompt(s)}>AI 生成提示词</button>
-          <button className="btn p" style={sm} disabled={busy} onClick={() => genAndReload(s)}>{busy ? '生成中…' : mine.length ? '生成新版本' : '生成视频'}</button>
+            onClick={(e) => { e.stopPropagation(); genAndReload(s); }}>{busy ? '生成中…' : mine.length ? '生成新版本' : '生成视频'}</button>
         </div>
         {fail[s.id] && <div className="err" style={{ fontSize: 13 }}>失败：{fail[s.id]}，可以再点一次“生成”重试</div>}
         {mine.length > 0 && (
@@ -256,9 +208,6 @@ export default function ProjectPage() {
 
   const editShot = shots.find((x) => x.id === editing);
   const refShot = shots.find((x) => x.id === refFor);
-  const assetItem = assetView ? assets.find((a) => a.id === assetView.assetId) : null;
-  const assetPool = assetItem ? assets.filter((a) => a.category === assetItem.category) : [];
-  const assetEp = assetView ? eps.find((e) => e.id === assetView.epId) : null;
 
   return (
     <>
@@ -280,7 +229,6 @@ export default function ProjectPage() {
           const pct = list.length ? Math.round((done / list.length) * 100) : 0;
           const open = openEp === ep.id;
           const one = (ep.synopsis || '').replace(/\s+/g, ' ').trim();
-          const epAssets = epAssetList(list);
           const info = [
             ['题材', project.genre], ['风格', project.style], ['画面比例', project.aspect],
             ['单集时长', project.episode_seconds ? project.episode_seconds + ' 秒' : ''],
@@ -313,24 +261,10 @@ export default function ProjectPage() {
                       {info.map(([k, v]) => <span key={k} style={{ marginRight: 14 }}><span style={{ opacity: 0.6 }}>{k}：</span>{v}</span>)}
                     </div>
 
-                    <div>
-                      <div className="mute" style={{ marginBottom: 4 }}>剧情梗概</div>
-                      <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, minWidth: 0 }}>
-                        {ep.synopsis || <span className="mute">还没有梗概。点右上角 ⋮ 里的“编辑本集”添加。</span>}
-                      </div>
-                    </div>
-
                     <div style={{ minWidth: 0 }}>
-                      <div className="mute" style={{ marginBottom: 4 }}>本集素材（点击查看或更换）</div>
-                      <div className="row">
-                        {epAssets.length === 0 && <span className="mute">未引用素材</span>}
-                        {epAssets.map((a) => (
-                          <button key={a.id}
-                            onClick={() => setAssetView({ assetId: a.id, epId: ep.id })}
-                            style={{ background: 'none', border: 0, padding: 0, color: '#c7d2fe', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 }}>
-                            {CATS[a.category]}·{a.name}
-                          </button>
-                        ))}
+                      <div className="mute" style={{ marginBottom: 2 }}>剧情梗概</div>
+                      <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, minWidth: 0, fontSize: 13 }}>
+                        {ep.synopsis || <span className="mute">还没有梗概。点右上角 ⋮ 里的“编辑本集”添加。</span>}
                       </div>
                     </div>
 
@@ -371,28 +305,6 @@ export default function ProjectPage() {
             {assets.map((a) => (
               <button key={a.id} className={'btn' + ((refShot.asset_ids || []).includes(a.id) ? ' p' : '')} style={sm} onClick={() => tog(refShot, a.id)}>{CATS[a.category]}·{a.name}</button>
             ))}
-          </div>
-        </Dialog>
-      )}
-
-      {assetItem && assetEp && (
-        <Dialog title={`素材 · ${CATS[assetItem.category]}·${assetItem.name}`} onClose={() => setAssetView(null)}>
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div className="row">
-              {(assetItem.images || []).length === 0 && <span className="mute">这个素材还没有图片。</span>}
-              {(assetItem.images || []).map((im, k) => (
-                <div key={k} style={{ width: 120 }}>
-                  <img src={im.url} alt={im.angle || ''} style={{ width: '100%', borderRadius: 8, display: 'block' }} />
-                  <div className="mute" style={{ textAlign: 'center' }}>{im.angle || ''}</div>
-                </div>
-              ))}
-            </div>
-            <Field label="更换为同类素材（会替换本集所有引用它的分镜）">
-              <select style={fld} value="" onChange={(e) => { if (e.target.value) replaceAsset(assetEp, assetItem.id, e.target.value); }}>
-                <option value="">请选择要换成的素材</option>
-                {assetPool.filter((a) => a.id !== assetItem.id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            </Field>
           </div>
         </Dialog>
       )}
