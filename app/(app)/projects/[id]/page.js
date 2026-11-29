@@ -133,7 +133,7 @@ export default function ProjectPage() {
     if (user) load(); else setProject(null);
   }, [user, ready, id]);
 
-  const ps = { ...(project?.aspect ? { aspect: project.aspect } : {}), ...(project?.settings || {}) };
+  const ps = { ...(project?.aspect ? { aspect: project.aspect } : {}), ...(project?.settings || {}), ...(project?.style ? { style: project.style } : {}) };
   const hasVid = (s) => vers.some((v) => v.storyboard_id === s.id);
   const count = (list) => `${list.filter(hasVid).length}/${list.length}`;
   const shotsOf = (eid) => shots.filter((s) => s.episode_id === eid);
