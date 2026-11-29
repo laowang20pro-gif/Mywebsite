@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { supabase } from '../../../../lib/supabase';
 import { useAuth } from '../../../../lib/auth';
-import { CATS, fld, Field } from '../../../../lib/ui';
+import { CATS } from '../../../../lib/ui';
 import { Menu } from '../../../../lib/Menu';
 import { Dialog } from '../../../../lib/Dialog';
 import { Pickers } from '../../../../lib/Pickers';
@@ -12,11 +12,11 @@ import { PromptEditor } from '../../../../lib/PromptEditor';
 import { EpisodeEditor } from '../../../../lib/EpisodeEditor';
 import { VideoCarousel } from '../../../../lib/VideoCarousel';
 import { ProjectHeader } from '../../../../lib/ProjectHeader';
+import { ProjectEditor } from '../../../../lib/ProjectEditor';
 import { makeCover, uploadCoverFile, pickFile } from '../../../../lib/cover';
 import { resolve, makeVideo, suggestPrompt } from '../../../../lib/gen';
 import { prepareBatch, runBatch } from '../../../../lib/batch';
 
-const ASPECTS = ['9:16', '16:9', '1:1'];
 const sm = { minHeight: 32, padding: '2px 10px' };
 const grad = 'linear-gradient(135deg,#312e81,#0f172a)';
 const fmtSec = (s) => {
@@ -52,7 +52,6 @@ async function saveFile(url, filename) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 素材选择：分类筛选 + 缩略图网格 + 名字小字 + 选中勾
 function RefPicker({ assets, selected, onToggle }) {
   const [cat, setCat] = useState('all');
   const list = cat === 'all' ? assets : assets.filter((a) => a.category === cat);
@@ -106,8 +105,7 @@ export default function ProjectPage() {
   const [editing, setEditing] = useState(null);
   const [refFor, setRefFor] = useState(null);
   const [epEdit, setEpEdit] = useState(null);
-  const [dlg, setDlg] = useState(null); // { type: 'edit' | 'params' }
-  const [edit, setEdit] = useState(null);
+  const [dlg, setDlg] = useState(null);
   const [msg, setMsg] = useState('');
 
   async function load() {
@@ -151,13 +149,35 @@ export default function ProjectPage() {
   const synopsisOf = (s) => eps.find((x) => x.id === s.episode_id)?.synopsis;
 
   /* ---------- 项目级操作 ---------- */
-  async function saveEdit() {
-    const { name, genre, aspect, style, episode_seconds, synopsis } = edit;
-    const { error } = await updateProject({ name: name.trim(), genre, aspect, style, synopsis, episode_seconds: episode_seconds ? Number(episode_seconds) : null });
-    setMsg(error ? error.message : '');
-    if (!error) setDlg(null);
-    load();
+  async function saveProjectAll({ patch, roleMap }) {
+    setB('project', '保存中…');
+    try {
+      const { error: e1 } = await updateProject(patch);
+      if (e1) throw e1;
+
+      const changes = Object.entries(roleMap).filter(([oldId, newId]) => oldId !== newId);
+      for (const [oldId, newId] of changes) {
+        await supabase.from('project_assets').update({ asset_id: newId }).eq('project_id', id).eq('asset_id', oldId);
+        const affected = shots.filter((s) => (s.asset_ids || []).includes(oldId));
+        for (const s of affected) {
+          const next = s.asset_ids.map((x) => (x === oldId ? newId : x));
+          await supabase.from('storyboards').update({ asset_ids: next }).eq('id', s.id);
+        }
+      }
+
+      // 强制覆盖：清空全项目 storyboards.gen
+      await supabase.from('storyboards').update({ gen: {} }).eq('project_id', id);
+
+      setB('project', null);
+      setDlg(null);
+      await load();
+      setMsg('已保存并应用到所有集和分镜');
+    } catch (e) {
+      setB('project', null);
+      setMsg('保存失败：' + (e.message || e));
+    }
   }
+
   function setDefaults(patch) {
     const settings = { ...(project.settings || {}), ...patch };
     setProject({ ...project, settings });
@@ -239,9 +259,7 @@ export default function ProjectPage() {
         items.push({ url: cur.url, epNum: ep.number, shotIdx: i + 1 });
       });
     });
-    if (missing.length) {
-      return setMsg(`以下分镜还没有生成视频，请先生成再下载：${missing.join('、')}`);
-    }
+    if (missing.length) return setMsg(`以下分镜还没有生成视频，请先生成再下载：${missing.join('、')}`);
     if (!items.length) return setMsg('这个项目还没有任何分镜。');
     if (!confirm(`将为 ${items.length} 个分镜下载当前视频。浏览器可能会提示“允许下载多个文件”，请点允许。继续？`)) return;
     setMsg('');
@@ -377,9 +395,7 @@ export default function ProjectPage() {
             onClick={(e) => { e.stopPropagation(); genAndReload(s); }}>{busyShot ? '生成中…' : mine.length ? '生成新版本' : '生成视频'}</button>
         </div>
         {fail[s.id] && <div className="err" style={{ fontSize: 13 }}>失败：{fail[s.id]}，可以再点一次“生成”重试</div>}
-        {mine.length > 0 && (
-          <VideoCarousel versions={mine} base={`第${ep.number}集-镜头${i + 1}`} onDelete={delVer} />
-        )}
+        {mine.length > 0 && <VideoCarousel versions={mine} base={`第${ep.number}集-镜头${i + 1}`} onDelete={delVer} />}
       </div>
     );
   }
@@ -407,15 +423,10 @@ export default function ProjectPage() {
       {msg && <p className="err">{msg}</p>}
 
       <ProjectHeader
-        project={project}
-        eps={eps}
-        shots={shots}
-        vers={vers}
-        assets={assets}
-        projectAssets={projectAssets}
+        project={project} eps={eps} shots={shots} vers={vers} assets={assets} projectAssets={projectAssets}
         busy={busy.project}
         actions={{
-          onEdit: () => { setEdit({ ...project }); setDlg({ type: 'edit' }); },
+          onEdit: () => setDlg({ type: 'edit' }),
           onParams: () => setDlg({ type: 'params' }),
           onBatch: batchWhole,
           onDownload: downloadAll,
@@ -427,7 +438,6 @@ export default function ProjectPage() {
         }}
       />
 
-      {/* 集列表 */}
       <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'minmax(0,1fr)' }}>
         {eps.length === 0 && <div className="empty">还没有剧集，点下面的“新增一集”开始。</div>}
         {eps.map((ep) => {
@@ -465,14 +475,12 @@ export default function ProjectPage() {
                     <div className="mute" style={{ fontSize: 13, lineHeight: 1.8 }}>
                       {info.map(([k, v]) => <span key={k} style={{ marginRight: 14 }}><span style={{ opacity: 0.6 }}>{k}：</span>{v}</span>)}
                     </div>
-
                     <div style={{ minWidth: 0 }}>
                       <div className="mute" style={{ marginBottom: 2 }}>剧情梗概</div>
                       <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, minWidth: 0, fontSize: 13 }}>
                         {ep.synopsis || <span className="mute">还没有梗概。点右上角 ⋮ 里的“编辑本集”添加。</span>}
                       </div>
                     </div>
-
                     {list.length === 0 && <div className="empty">这一集还没有分镜，点右上角 ⋮ 里的“新增分镜”。</div>}
                     {list.map((s, i) => renderShot(s, i, list, ep))}
                   </div>
@@ -497,21 +505,11 @@ export default function ProjectPage() {
         <button className="btn p" onClick={addEp}>新增一集</button>
       </div>
 
-      {dlg?.type === 'edit' && edit && (
-        <Dialog title="编辑项目" onClose={() => setDlg(null)} actions={<button className="btn p" onClick={saveEdit}>保存</button>}>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <Field label="名称"><input style={fld} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-            <div className="row">
-              <div className="g"><Field label="题材"><input style={fld} value={edit.genre || ''} onChange={(e) => setEdit({ ...edit, genre: e.target.value })} /></Field></div>
-              <div className="g"><Field label="视觉风格"><input style={fld} value={edit.style || ''} onChange={(e) => setEdit({ ...edit, style: e.target.value })} /></Field></div>
-            </div>
-            <div className="row">
-              <div className="g"><Field label="画面比例"><select style={fld} value={edit.aspect || '9:16'} onChange={(e) => setEdit({ ...edit, aspect: e.target.value })}>{ASPECTS.map((a) => <option key={a}>{a}</option>)}</select></Field></div>
-              <div className="g"><Field label="单集时长（秒）"><input style={fld} type="number" min="0" value={edit.episode_seconds || ''} onChange={(e) => setEdit({ ...edit, episode_seconds: e.target.value })} /></Field></div>
-            </div>
-            <Field label="故事大纲"><textarea style={{ ...fld, minHeight: 140 }} value={edit.synopsis || ''} onChange={(e) => setEdit({ ...edit, synopsis: e.target.value })} /></Field>
-          </div>
-        </Dialog>
+      {dlg?.type === 'edit' && project && (
+        <ProjectEditor
+          project={project} assets={assets} projectAssets={projectAssets} gs={gs}
+          onClose={() => setDlg(null)} onSave={saveProjectAll}
+        />
       )}
 
       {dlg?.type === 'params' && project && (
