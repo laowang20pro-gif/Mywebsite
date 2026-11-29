@@ -11,6 +11,7 @@ import { Pickers } from '../../../../lib/Pickers';
 import { PromptEditor } from '../../../../lib/PromptEditor';
 import { EpisodeEditor } from '../../../../lib/EpisodeEditor';
 import { VideoCarousel } from '../../../../lib/VideoCarousel';
+import { ProjectHeader } from '../../../../lib/ProjectHeader';
 import { makeCover, uploadCoverFile, pickFile } from '../../../../lib/cover';
 import { resolve, makeVideo, suggestPrompt } from '../../../../lib/gen';
 import { prepareBatch, runBatch } from '../../../../lib/batch';
@@ -148,7 +149,6 @@ export default function ProjectPage() {
   const busyOff = (sid) => setRun((r) => { const n = { ...r }; delete n[sid]; return n; });
   const namesOf = (s) => assets.filter((a) => (s.asset_ids || []).includes(a.id)).map((a) => a.name);
   const synopsisOf = (s) => eps.find((x) => x.id === s.episode_id)?.synopsis;
-  const projectAssetNames = projectAssets.map((r) => assets.find((a) => a.id === r.asset_id)?.name).filter(Boolean);
 
   /* ---------- 项目级操作 ---------- */
   async function saveEdit() {
@@ -227,7 +227,6 @@ export default function ProjectPage() {
     router.push('/projects');
   }
   async function downloadAll() {
-    // 按集号、分镜号排序，收集每集每个分镜的当前版本
     const epsSorted = [...eps].sort((a, b) => a.number - b.number);
     const missing = [];
     const items = [];
@@ -407,40 +406,26 @@ export default function ProjectPage() {
       </div>
       {msg && <p className="err">{msg}</p>}
 
-      {/* 项目信息卡 */}
-      <div className="card" style={{ marginTop: 12, position: 'relative', display: 'grid', gap: 12 }}>
-        <div style={{ display: 'flex', gap: 14 }}>
-          <div style={{ width: 96, height: 96, flex: '0 0 96px', borderRadius: 10, overflow: 'hidden', background: grad, display: 'grid', placeItems: 'center', fontSize: 30, fontWeight: 700, color: '#fff' }}>
-            {project.cover_url ? <img src={project.cover_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (project.name || '?').slice(0, 1)}
-          </div>
-          <div style={{ flex: 1, minWidth: 0, paddingRight: 44, fontSize: 13, lineHeight: 1.8 }}>
-            <div className="mute">{[project.genre, project.aspect, project.style].filter(Boolean).join(' · ') || '未设置'}</div>
-            <div className="mute">单集时长 {project.episode_seconds ? fmtSec(project.episode_seconds) : '未设置'}</div>
-            <div className="mute">{eps.length} 集 · {shots.length} 个分镜 · {count(shots)} 已有视频</div>
-            <div className="mute" style={{ marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis' }}>素材：{projectAssetNames.length ? projectAssetNames.join('、') : '未引用'}</div>
-          </div>
-        </div>
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
-          <div className="mute" style={{ marginBottom: 2 }}>故事大纲</div>
-          <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, fontSize: 13, minWidth: 0 }}>
-            {project.synopsis || <span className="mute">还没有故事大纲。</span>}
-          </div>
-        </div>
-
-        <div style={{ position: 'absolute', top: 8, right: 8 }}>
-          <Menu items={[
-            { label: '编辑项目', onClick: () => { setEdit({ ...project }); setDlg({ type: 'edit' }); } },
-            { label: '默认参数', onClick: () => setDlg({ type: 'params' }) },
-            { label: '批量生成整部', off: !!busy.project, onClick: batchWhole },
-            { label: busy.project && busy.project.startsWith('下载') ? busy.project : '批量下载视频', off: !!busy.project, onClick: downloadAll },
-            { label: '重新生成主图', off: !!busy.project, onClick: genCoverProject },
-            { label: '上传主图', off: !!busy.project, onClick: uploadProject },
-            { label: '复制项目', off: !!busy.project, onClick: copyProject },
-            { label: project.status === 'archived' ? '恢复项目' : '归档项目', onClick: toggleArchive },
-            { label: '删除项目', danger: true, onClick: delProject },
-          ]} />
-        </div>
-      </div>
+      <ProjectHeader
+        project={project}
+        eps={eps}
+        shots={shots}
+        vers={vers}
+        assets={assets}
+        projectAssets={projectAssets}
+        busy={busy.project}
+        actions={{
+          onEdit: () => { setEdit({ ...project }); setDlg({ type: 'edit' }); },
+          onParams: () => setDlg({ type: 'params' }),
+          onBatch: batchWhole,
+          onDownload: downloadAll,
+          onGenCover: genCoverProject,
+          onUpload: uploadProject,
+          onCopy: copyProject,
+          onArchive: toggleArchive,
+          onDelete: delProject,
+        }}
+      />
 
       {/* 集列表 */}
       <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'minmax(0,1fr)' }}>
@@ -512,7 +497,6 @@ export default function ProjectPage() {
         <button className="btn p" onClick={addEp}>新增一集</button>
       </div>
 
-      {/* 编辑项目弹窗 */}
       {dlg?.type === 'edit' && edit && (
         <Dialog title="编辑项目" onClose={() => setDlg(null)} actions={<button className="btn p" onClick={saveEdit}>保存</button>}>
           <div style={{ display: 'grid', gap: 10 }}>
@@ -530,7 +514,6 @@ export default function ProjectPage() {
         </Dialog>
       )}
 
-      {/* 默认参数弹窗 */}
       {dlg?.type === 'params' && project && (
         <Dialog title={`默认参数 · ${project.name}`} onClose={() => setDlg(null)}>
           <div style={{ display: 'grid', gap: 10 }}>
