@@ -23,6 +23,33 @@ const fmtSec = (s) => {
   if (s % 60 === 0) return `${s / 60} 分钟`;
   return `${s} 秒`;
 };
+const isVid = (u) => /\.(mp4|webm|mov)(\?|$)/i.test(u || '');
+const extOf = (u) => {
+  if (isVid(u)) return (u.match(/\.(mp4|webm|mov)(\?|$)/i) || [])[1].toLowerCase();
+  if (/^data:image\/svg/i.test(u)) return 'svg';
+  if (/\.(png|jpe?g|gif|webp)(\?|$)/i.test(u || '')) return (u.match(/\.(png|jpe?g|gif|webp)(\?|$)/i) || [])[1].toLowerCase();
+  return 'bin';
+};
+const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 60);
+
+async function saveFile(url, filename) {
+  try {
+    const b = await (await fetch(url)).blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (e) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.click();
+  }
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 素材选择：分类筛选 + 缩略图网格 + 名字小字 + 选中勾
 function RefPicker({ assets, selected, onToggle }) {
@@ -199,6 +226,39 @@ export default function ProjectPage() {
     if (error) return setMsg(error.message);
     router.push('/projects');
   }
+  async function downloadAll() {
+    // 按集号、分镜号排序，收集每集每个分镜的当前版本
+    const epsSorted = [...eps].sort((a, b) => a.number - b.number);
+    const missing = [];
+    const items = [];
+    epsSorted.forEach((ep) => {
+      const list = shotsOf(ep.id).slice().sort((a, b) => a.number - b.number);
+      list.forEach((s, i) => {
+        const mine = vers.filter((v) => v.storyboard_id === s.id);
+        const cur = mine.find((v) => v.is_current) || mine[0];
+        if (!cur) { missing.push(`第${ep.number}集第${i + 1}个分镜`); return; }
+        items.push({ url: cur.url, epNum: ep.number, shotIdx: i + 1 });
+      });
+    });
+    if (missing.length) {
+      return setMsg(`以下分镜还没有生成视频，请先生成再下载：${missing.join('、')}`);
+    }
+    if (!items.length) return setMsg('这个项目还没有任何分镜。');
+    if (!confirm(`将为 ${items.length} 个分镜下载当前视频。浏览器可能会提示“允许下载多个文件”，请点允许。继续？`)) return;
+    setMsg('');
+    setB('project', `下载 0/${items.length}`);
+    const pname = safeName(project.name) || '项目';
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const ext = extOf(it.url);
+      const filename = `${pname}-第${it.epNum}集-第${it.shotIdx}个分镜.${ext}`;
+      await saveFile(it.url, filename);
+      setB('project', `下载 ${i + 1}/${items.length}`);
+      await wait(300);
+    }
+    setB('project', null);
+    setMsg(`已触发 ${items.length} 个下载`);
+  }
 
   /* ---------- 集级操作 ---------- */
   async function genCover(ep) {
@@ -372,6 +432,7 @@ export default function ProjectPage() {
             { label: '编辑项目', onClick: () => { setEdit({ ...project }); setDlg({ type: 'edit' }); } },
             { label: '默认参数', onClick: () => setDlg({ type: 'params' }) },
             { label: '批量生成整部', off: !!busy.project, onClick: batchWhole },
+            { label: busy.project && busy.project.startsWith('下载') ? busy.project : '批量下载视频', off: !!busy.project, onClick: downloadAll },
             { label: '重新生成主图', off: !!busy.project, onClick: genCoverProject },
             { label: '上传主图', off: !!busy.project, onClick: uploadProject },
             { label: '复制项目', off: !!busy.project, onClick: copyProject },
