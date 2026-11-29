@@ -16,6 +16,42 @@ import { resolve, makeVideo, suggestPrompt } from '../../../../lib/gen';
 const sm = { minHeight: 32, padding: '2px 10px' };
 const grad = 'linear-gradient(135deg,#312e81,#0f172a)';
 
+// 素材选择：分类筛选 + 缩略图网格 + 名字小字 + 选中勾
+function RefPicker({ assets, selected, onToggle }) {
+  const [cat, setCat] = useState('all');
+  const list = cat === 'all' ? assets : assets.filter((a) => a.category === cat);
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className={'btn' + (cat === 'all' ? ' p' : '')} style={sm} onClick={() => setCat('all')}>全部</button>
+        {Object.entries(CATS).map(([k, v]) => (
+          <button key={k} className={'btn' + (cat === k ? ' p' : '')} style={sm} onClick={() => setCat(k)}>{v}</button>
+        ))}
+      </div>
+      {list.length === 0 ? (
+        <div className="empty">没有素材。<Link href="/assets" style={{ color: '#c7d2fe' }}>去添加</Link></div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(88px,1fr))', gap: 10 }}>
+          {list.map((a) => {
+            const on = selected.includes(a.id);
+            const img = (a.images || [])[0];
+            return (
+              <button key={a.id} onClick={() => onToggle(a.id)}
+                style={{ position: 'relative', background: 'var(--panel)', border: on ? '2px solid var(--acc)' : '1px solid var(--line)', borderRadius: 10, padding: 4, cursor: 'pointer', color: 'inherit', display: 'grid', gap: 4, textAlign: 'center', minWidth: 0 }}>
+                <div style={{ width: '100%', aspectRatio: '1', borderRadius: 6, overflow: 'hidden', background: 'var(--bg)', display: 'grid', placeItems: 'center', color: 'var(--mute)', fontSize: 12 }}>
+                  {img ? <img src={img.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '无图'}
+                </div>
+                <div style={{ fontSize: 11, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</div>
+                {on && <span style={{ position: 'absolute', top: 4, right: 4, width: 16, height: 16, borderRadius: 8, background: 'var(--acc)', color: '#fff', fontSize: 10, display: 'grid', placeItems: 'center' }}>✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function ProjectPage() {
   const { id } = useParams();
   const router = useRouter();
@@ -40,7 +76,7 @@ export default function ProjectPage() {
       supabase.from('projects').select('*').eq('id', id).single(),
       supabase.from('episodes').select('*').eq('project_id', id).order('number'),
       supabase.from('storyboards').select('*').eq('project_id', id).order('number'),
-      supabase.from('assets').select('id,name,category').order('name'),
+      supabase.from('assets').select('id,name,category,images').order('name'),
       supabase.from('video_versions').select('*').eq('project_id', id).order('created_at', { ascending: false }),
       supabase.from('user_settings').select('settings').maybeSingle(),
     ]);
@@ -237,7 +273,6 @@ export default function ProjectPage() {
           return (
             <div key={ep.id} style={{ position: 'relative', minWidth: 0 }}>
               <div className="card" style={{ padding: 0, minWidth: 0 }}>
-                {/* 卡片头：收起/展开都一样 */}
                 <div onClick={() => setOpenEp(open ? null : ep.id)}
                   style={{ padding: 12, cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'center', minWidth: 0 }}>
                   <div style={{ position: 'relative', width: 88, height: 88, flex: '0 0 88px', borderRadius: 10, overflow: 'hidden', background: grad, display: 'grid', placeItems: 'center', fontSize: 24, fontWeight: 700, color: '#fff' }}>
@@ -254,7 +289,6 @@ export default function ProjectPage() {
                   </div>
                 </div>
 
-                {/* 展开追加区：只在展开时显示 */}
                 {open && (
                   <div style={{ padding: '12px', display: 'grid', gap: 12, borderTop: '1px solid var(--line)', gridTemplateColumns: 'minmax(0,1fr)', minWidth: 0 }}>
                     <div className="mute" style={{ fontSize: 13, lineHeight: 1.8 }}>
@@ -274,7 +308,6 @@ export default function ProjectPage() {
                 )}
               </div>
 
-              {/* 右上角 ⋮：所有操作都在这里 */}
               <div onClick={(e) => e.stopPropagation()} style={{ position: 'absolute', top: 8, right: 8 }}>
                 <Menu items={[
                   { label: open ? '收起' : '展开', onClick: () => setOpenEp(open ? null : ep.id) },
@@ -300,12 +333,7 @@ export default function ProjectPage() {
       {refShot && (
         <Dialog title={`引用素材 · ${refShot.title}`} onClose={() => setRefFor(null)}>
           <div className="mute" style={{ marginBottom: 10 }}>点一下选中或取消，选中的素材会用在这个分镜里。</div>
-          <div className="row">
-            {assets.length === 0 && <span className="mute">素材库还没有素材，<Link href="/assets" style={{ color: '#c7d2fe' }}>去添加</Link></span>}
-            {assets.map((a) => (
-              <button key={a.id} className={'btn' + ((refShot.asset_ids || []).includes(a.id) ? ' p' : '')} style={sm} onClick={() => tog(refShot, a.id)}>{CATS[a.category]}·{a.name}</button>
-            ))}
-          </div>
+          <RefPicker assets={assets} selected={refShot.asset_ids || []} onToggle={(aid) => tog(refShot, aid)} />
         </Dialog>
       )}
 
