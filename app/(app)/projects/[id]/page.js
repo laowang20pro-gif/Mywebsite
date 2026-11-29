@@ -1,8 +1,7 @@
-
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { supabase } from '../../../../lib/supabase';
 import { useAuth } from '../../../../lib/auth';
 import { CATS, fld, Field } from '../../../../lib/ui';
@@ -20,6 +19,7 @@ const grad = 'linear-gradient(135deg,#312e81,#0f172a)';
 
 export default function ProjectPage() {
   const { id } = useParams();
+  const router = useRouter();
   const { user, ready, requireLogin } = useAuth();
   const [project, setProject] = useState(undefined);
   const [gs, setGs] = useState({});
@@ -193,8 +193,8 @@ export default function ProjectPage() {
     const busy = !!run[s.id];
     const names = namesOf(s);
     return (
-      <div key={s.id} className="card" style={{ position: 'relative', display: 'grid', gap: 10, padding: 12 }}>
-        <div style={{ display: 'flex', gap: 12 }}>
+      <div key={s.id} className="card" style={{ position: 'relative', display: 'grid', gap: 10, padding: 12, minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 12, minWidth: 0 }}>
           <div style={{ width: 96, height: 128, flex: '0 0 96px', borderRadius: 8, overflow: 'hidden', background: grad, display: 'grid', placeItems: 'center' }}>
             {mine[0] ? <img src={mine[0].url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <span className="mute">暂无</span>}
           </div>
@@ -212,7 +212,7 @@ export default function ProjectPage() {
           { label: '下移', off: i === list.length - 1, onClick: () => move(s, 1, list) },
           { label: '删除', danger: true, onClick: () => confirm('确定删除这个镜头？') && q(supabase.from('storyboards').delete().eq('id', s.id)) },
         ]} />
-        <div style={{ position: 'relative', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 10px 46px', fontSize: 13, lineHeight: 1.7, whiteSpace: 'pre-wrap', minHeight: 80, cursor: s.prompt_text ? 'pointer' : 'default' }}
+        <div style={{ position: 'relative', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 10px 46px', fontSize: 13, lineHeight: 1.7, whiteSpace: 'pre-wrap', minHeight: 80, cursor: s.prompt_text ? 'pointer' : 'default', minWidth: 0 }}
           onClick={() => s.prompt_text && setEditing(s.id)}>
           {s.prompt_text || <span className="mute">还没有提示词，点下面的“AI 生成提示词”</span>}
           <button className="btn p" style={{ ...sm, position: 'absolute', right: 8, bottom: 8 }} disabled={busy}
@@ -229,7 +229,7 @@ export default function ProjectPage() {
         </details>
         <details>
           <summary className="mute">生成参数：{eff.model.name} · {eff.quality} · {eff.duration} 秒（来自{source('model', gs, ps, s.gen)}）</summary>
-          <div style={{ marginTop: 8 }}><Pickers value={s.gen || {}} eff={eff} onChange={(patch) => setShotGen(s, patch)} /></div>
+          <div style={{ marginTop: 8, minWidth: 0 }}><Pickers value={s.gen || {}} eff={eff} onChange={(patch) => setShotGen(s, patch)} /></div>
         </details>
         <div className="row">
           <button className="btn" style={sm} disabled={busy} onClick={() => aiPrompt(s)}>AI 生成提示词</button>
@@ -272,7 +272,7 @@ export default function ProjectPage() {
       </div>
       {msg && <p className="err">{msg}</p>}
 
-      <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
+      <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'minmax(0,1fr)' }}>
         {eps.length === 0 && <div className="empty">还没有剧集，点下面的“新增一集”开始。</div>}
         {eps.map((ep) => {
           const list = shotsOf(ep.id);
@@ -287,11 +287,11 @@ export default function ProjectPage() {
             ['分镜', `${list.length} 个 · ${done}/${list.length} 已有视频`],
           ].filter((r) => r[1]);
           return (
-            <div key={ep.id} style={{ position: 'relative' }}>
-              <div className="card" style={{ padding: 0 }}>
-                {/* 卡片头：收起/展开都一样，始终显示缩略图+标题+统计+梗概+进度条 */}
+            <div key={ep.id} style={{ position: 'relative', minWidth: 0 }}>
+              <div className="card" style={{ padding: 0, minWidth: 0 }}>
+                {/* 卡片头：收起/展开都一样 */}
                 <div onClick={() => setOpenEp(open ? null : ep.id)}
-                  style={{ padding: 12, cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'center' }}>
+                  style={{ padding: 12, cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'center', minWidth: 0 }}>
                   <div style={{ position: 'relative', width: 88, height: 88, flex: '0 0 88px', borderRadius: 10, overflow: 'hidden', background: grad, display: 'grid', placeItems: 'center', fontSize: 24, fontWeight: 700, color: '#fff' }}>
                     {ep.cover_url ? <img src={ep.cover_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : `第${ep.number}集`}
                     {busy[ep.id] && <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.6)', display: 'grid', placeItems: 'center', fontSize: 12 }}>处理中…</div>}
@@ -304,23 +304,23 @@ export default function ProjectPage() {
                     </div>
                     <div style={{ height: 6, background: 'var(--bg)', borderRadius: 3, margin: '6px 0' }}><div style={{ width: pct + '%', height: '100%', background: 'var(--acc)', borderRadius: 3 }} /></div>
                   </div>
-                  <span className="mute" style={{ fontSize: 18 }}>{open ? '▲' : '▼'}</span>
                 </div>
 
                 {/* 展开追加区：只在展开时显示 */}
                 {open && (
-                  <div style={{ padding: '0 12px 12px', display: 'grid', gap: 12, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <div style={{ padding: '12px', display: 'grid', gap: 12, borderTop: '1px solid var(--line)', gridTemplateColumns: 'minmax(0,1fr)', minWidth: 0 }}>
                     <div className="mute" style={{ fontSize: 13, lineHeight: 1.8 }}>
                       {info.map(([k, v]) => <span key={k} style={{ marginRight: 14 }}><span style={{ opacity: 0.6 }}>{k}：</span>{v}</span>)}
                     </div>
 
-                    <Field label="剧情梗概">
-                      <textarea style={{ ...fld, minHeight: 70 }} value={ep.synopsis || ''}
-                        onChange={(e) => setEps((l) => l.map((x) => (x.id === ep.id ? { ...x, synopsis: e.target.value } : x)))}
-                        onBlur={() => supabase.from('episodes').update({ synopsis: ep.synopsis }).eq('id', ep.id)} />
-                    </Field>
-
                     <div>
+                      <div className="mute" style={{ marginBottom: 4 }}>剧情梗概</div>
+                      <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7, minWidth: 0 }}>
+                        {ep.synopsis || <span className="mute">还没有梗概。点右上角 ⋮ 里的“编辑本集”添加。</span>}
+                      </div>
+                    </div>
+
+                    <div style={{ minWidth: 0 }}>
                       <div className="mute" style={{ marginBottom: 4 }}>本集素材（点击查看或更换）</div>
                       <div className="row">
                         {epAssets.length === 0 && <span className="mute">未引用素材</span>}
@@ -334,27 +334,23 @@ export default function ProjectPage() {
                       </div>
                     </div>
 
-                    <div className="row">
-                      <button className="btn" style={sm} onClick={() => setEpEdit(ep)}>编辑本集</button>
-                      <Link href={`/projects/${id}/episodes/${ep.id}`} className="btn" style={sm}>单独打开</Link>
-                      <button className="btn p" style={sm} disabled={!list.length} onClick={() => batch(list, '批量生成本集')}>批量生成本集（已有 {count(list)}）</button>
-                      <button className="btn" style={sm} onClick={() => addShot(ep, list)}>新增分镜</button>
-                    </div>
-
-                    {list.length === 0 && <div className="empty">这一集还没有分镜。</div>}
+                    {list.length === 0 && <div className="empty">这一集还没有分镜，点右上角 ⋮ 里的“新增分镜”。</div>}
                     {list.map((s, i) => renderShot(s, i, list, ep))}
                   </div>
                 )}
               </div>
 
-              {/* Menu 放在卡片头右上，点击不触发展开/收起 */}
+              {/* 右上角 ⋮：所有操作都在这里 */}
               <div onClick={(e) => e.stopPropagation()} style={{ position: 'absolute', top: 8, right: 8 }}>
                 <Menu items={[
-                  { label: '展开', onClick: () => setOpenEp(ep.id) },
-                  { label: '编辑', onClick: () => setEpEdit(ep) },
+                  { label: open ? '收起' : '展开', onClick: () => setOpenEp(open ? null : ep.id) },
+                  { label: '编辑本集', onClick: () => setEpEdit(ep) },
+                  { label: '单独打开', onClick: () => router.push(`/projects/${id}/episodes/${ep.id}`) },
+                  { label: `批量生成本集（已有 ${count(list)}）`, off: !list.length, onClick: () => batch(list, '批量生成本集') },
+                  { label: '新增分镜', onClick: () => addShot(ep, list) },
                   { label: '重新生成主图', off: !!busy[ep.id], onClick: () => genCover(ep) },
                   { label: '上传主图', off: !!busy[ep.id], onClick: () => upload(ep) },
-                  { label: '删除', danger: true, onClick: () => delEp(ep) },
+                  { label: '删除本集', danger: true, onClick: () => delEp(ep) },
                 ]} />
               </div>
             </div>
