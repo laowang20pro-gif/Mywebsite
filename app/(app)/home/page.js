@@ -8,7 +8,15 @@ import { Ads } from '../../../lib/Ad';
 import { DEMO } from '../../../lib/demo';
 import { LLM_MODELS, GENRES, writeScript, reviseScript } from '../../../lib/chat';
 
-const chip = { minHeight: 34, padding: '2px 12px' };
+const pill = {
+  minHeight: 28, padding: '0 10px', borderRadius: 999, fontSize: 12,
+  border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)',
+  cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  whiteSpace: 'nowrap', minWidth: 0,
+};
+const chip = { minHeight: 26, padding: '0 10px', borderRadius: 999, fontSize: 11, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer' };
+const chipOn = { ...chip, background: 'var(--acc)', borderColor: 'var(--acc)', color: '#fff' };
+const popBox = { position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, boxShadow: '0 -6px 20px rgba(0,0,0,.45)', padding: 8, zIndex: 20 };
 
 export default function HomePage() {
   const { requireLogin } = useAuth();
@@ -24,6 +32,10 @@ export default function HomePage() {
   const [saveMsg, setSaveMsg] = useState('');
   const end = useRef(null);
   const input = useRef(null);
+  const modelRef = useRef(null);
+  const modelBtnRef = useRef(null);
+  const genreRef = useRef(null);
+  const genreBtnRef = useRef(null);
 
   useEffect(() => {
     supabase.from('banners').select('*').eq('active', true).order('sort').then(({ data }) => setAds(data || []));
@@ -34,6 +46,28 @@ export default function HomePage() {
     document.body.style.overflow = full ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
   }, [full]);
+
+  // 浮层点外部关闭
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => {
+      if (open === 'model') {
+        if (modelRef.current?.contains(e.target)) return;
+        if (modelBtnRef.current?.contains(e.target)) return;
+      }
+      if (open === 'genre') {
+        if (genreRef.current?.contains(e.target)) return;
+        if (genreBtnRef.current?.contains(e.target)) return;
+      }
+      setOpen(null);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('touchstart', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('touchstart', close);
+    };
+  }, [open]);
 
   const lastIdx = msgs.map((x) => x.kind).lastIndexOf('script');
   const last = lastIdx >= 0 ? msgs[lastIdx] : null;
@@ -72,52 +106,18 @@ export default function HomePage() {
 
   function newChat() { setMsgs([]); setSavedId(null); setSaveMsg(''); setText(''); }
 
-  const controls = (
-    <div style={{ position: 'relative' }}>
-      {open && (
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 6, zIndex: 5, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, padding: 10, maxHeight: '45vh', overflowY: 'auto', boxShadow: '0 -6px 20px rgba(0,0,0,.4)' }}>
-          {open === 'model' ? (
-            <div className="row">
-              {LLM_MODELS.map((m) => (
-                <button key={m.id} className={'btn' + (m.id === model.id ? ' p' : '')} style={chip} onClick={() => { setModel(m); setOpen(null); }}>{m.name}</button>
-              ))}
-            </div>
-          ) : (
-            <>
-              <button className={'btn' + (!genre ? ' p' : '')} style={chip} onClick={() => { setGenre(''); setOpen(null); }}>不限</button>
-              {GENRES.map((g) => (
-                <div key={g.group}>
-                  <div className="mute" style={{ margin: '10px 0 6px' }}>{g.group}</div>
-                  <div className="row">
-                    {g.items.map((it) => (
-                      <button key={it} className={'btn' + (genre === it ? ' p' : '')} style={chip} onClick={() => { setGenre(it); setOpen(null); }}>{it}</button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-      )}
-      <div className="row">
-        <button className="btn" style={chip} onClick={() => setOpen(open === 'model' ? null : 'model')}>语言模型：{model.name} {open === 'model' ? '▼' : '▲'}</button>
-        <button className="btn" style={chip} onClick={() => setOpen(open === 'genre' ? null : 'genre')}>题材：{genre || '不限'} {open === 'genre' ? '▼' : '▲'}</button>
-      </div>
-    </div>
-  );
-
   return (
     <>
       <div style={{ textAlign: 'center', padding: '20px 0 16px' }}>
         <h1>把想法变成短剧</h1>
         <div className="mute" style={{ marginTop: 4 }}>说出你的想法，AI 帮你写剧本，满意了再保存</div>
       </div>
+
       <div className="card" style={{ maxWidth: 720, margin: '0 auto', display: 'grid', gap: 10, padding: 12 }}>
         <div role="button" tabIndex={0} onClick={() => setFull(true)} onKeyDown={(e) => e.key === 'Enter' && setFull(true)}
           style={{ ...fld, minHeight: 80, cursor: 'text', color: text ? 'var(--ink)' : 'var(--mute)', whiteSpace: 'pre-wrap' }}>
           {text || hint}
         </div>
-        {controls}
         {DEMO && <div className="mute"><span className="tag">演示模式</span> 剧本是模拟的，不花钱。</div>}
       </div>
 
@@ -134,41 +134,99 @@ export default function HomePage() {
             <b style={{ flex: 1 }}>创作对话</b>
             {msgs.length > 0 && <button className="btn" onClick={newChat}>新对话</button>}
           </div>
+
           <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'grid', gap: 12, alignContent: 'start' }}>
             {msgs.length === 0 && <div className="empty">说说你的故事想法，AI 会写出剧本。不满意就继续说修改意见，满意了再点“保存剧本”。</div>}
             {msgs.map((x, i) =>
               x.role === 'user' ? (
-                <div key={i} style={{ justifySelf: 'end', maxWidth: '85%', background: 'var(--acc)', borderRadius: 12, padding: '8px 12px', whiteSpace: 'pre-wrap' }}>{x.text}</div>
+                <div key={i} style={{ justifySelf: 'end', maxWidth: '85%', background: 'var(--acc)', borderRadius: 12, padding: '7px 11px', whiteSpace: 'pre-wrap', fontSize: 13 }}>{x.text}</div>
               ) : x.kind === 'err' ? (
-                <div key={i} className="card err" style={{ justifySelf: 'start' }}>{x.content}</div>
+                <div key={i} className="card err" style={{ justifySelf: 'start', padding: 10, fontSize: 13 }}>{x.content}</div>
               ) : (
-                <div key={i} className="card" style={{ justifySelf: 'start', maxWidth: '95%', display: 'grid', gap: 10 }}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{x.content}</div>
+                <div key={i} className="card" style={{ justifySelf: 'start', maxWidth: '95%', display: 'grid', gap: 10, padding: 10 }}>
+                  <div style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{x.content}</div>
                   {i === lastIdx && (
                     <>
                       <div className="row">
-                        <button className="btn p" onClick={() => saveScript(x.content)}>{savedId ? '保存更改' : '保存剧本'}</button>
-                        <span className="mute">不满意？直接在下面说修改意见</span>
+                        <button className="btn p" style={{ minHeight: 32, padding: '2px 12px', fontSize: 12 }} onClick={() => saveScript(x.content)}>{savedId ? '保存更改' : '保存剧本'}</button>
+                        <span className="mute" style={{ fontSize: 11 }}>不满意？直接在下面说修改意见</span>
                       </div>
-                      {saveMsg && <div className="mute">{saveMsg}　{!saveMsg.includes('错') && <Link href="/scripts" style={{ color: '#c7d2fe' }}>去我的剧本</Link>}</div>}
+                      {saveMsg && <div className="mute" style={{ fontSize: 11 }}>{saveMsg}　{!saveMsg.includes('错') && <Link href="/scripts" style={{ color: '#c7d2fe' }}>去我的剧本</Link>}</div>}
                     </>
                   )}
                 </div>
               )
             )}
-            {busy && <div className="mute">AI 正在写…</div>}
+            {busy && <div className="mute" style={{ fontSize: 12 }}>AI 正在写…</div>}
             <div ref={end} />
           </div>
-          <div style={{ padding: '10px 12px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: '1px solid var(--line)', display: 'grid', gap: 8 }}>
-            <div className="row" style={{ alignItems: 'flex-end', flexWrap: 'nowrap' }}>
-              <textarea ref={input} style={{ ...fld, minHeight: 48, maxHeight: 140, flex: 1 }} value={text} placeholder={hint} onChange={(e) => setText(e.target.value)} />
-              <button className="btn p" disabled={busy || !text.trim()} onClick={send}>发送</button>
+
+          <div style={{ padding: '10px 12px calc(10px + env(safe-area-inset-bottom, 0px))', borderTop: '1px solid var(--line)' }}>
+            <div style={{ position: 'relative', border: '1px solid var(--line)', borderRadius: 14, background: 'var(--panel)', padding: 6, display: 'grid', gap: 4 }}>
+              {/* 模型浮层 */}
+              {open === 'model' && (
+                <div ref={modelRef} style={{ ...popBox, minWidth: 160 }}>
+                  <div className="mute" style={{ fontSize: 11, marginBottom: 4 }}>语言模型</div>
+                  {LLM_MODELS.map((m) => (
+                    <button key={m.id} onClick={() => { setModel(m); setOpen(null); }}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', fontSize: 12, padding: '6px 8px', borderRadius: 6, border: 0, cursor: 'pointer', background: m.id === model.id ? 'var(--acc)' : 'transparent', color: m.id === model.id ? '#fff' : 'var(--ink)', whiteSpace: 'nowrap' }}>
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* 题材浮层 */}
+              {open === 'genre' && (
+                <div ref={genreRef} style={{ ...popBox, minWidth: 260, maxWidth: '100%', maxHeight: '45vh', overflowY: 'auto' }}>
+                  <div className="mute" style={{ fontSize: 11, marginBottom: 6 }}>题材</div>
+                  <button onClick={() => { setGenre(''); setOpen(null); }} style={!genre ? chipOn : chip}>不限</button>
+                  {GENRES.map((g) => (
+                    <div key={g.group}>
+                      <div className="mute" style={{ margin: '8px 0 4px', fontSize: 11 }}>{g.group}</div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {g.items.map((it) => (
+                          <button key={it} onClick={() => { setGenre(it); setOpen(null); }} style={genre === it ? chipOn : chip}>{it}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <textarea
+                ref={input}
+                value={text}
+                placeholder={hint}
+                onChange={(e) => setText(e.target.value)}
+                style={{ border: 0, background: 'transparent', width: '100%', minHeight: 40, maxHeight: 120, resize: 'none', padding: '4px 6px', fontSize: 13, outline: 'none', color: 'var(--ink)', fontFamily: 'inherit' }}
+              />
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
+                <div style={{ position: 'relative', flex: '0 0 auto', minWidth: 0 }}>
+                  <button ref={modelBtnRef} onClick={() => setOpen(open === 'model' ? null : 'model')} style={pill}>
+                    {model.name}
+                  </button>
+                </div>
+                <div style={{ position: 'relative', flex: '0 0 auto', minWidth: 0 }}>
+                  <button ref={genreBtnRef} onClick={() => setOpen(open === 'genre' ? null : 'genre')} style={pill}>
+                    {genre || '题材不限'}
+                  </button>
+                </div>
+
+                <div style={{ flex: 1, minWidth: 0 }} />
+
+                <button onClick={send} disabled={busy || !text.trim()} aria-label="发送"
+                  style={{ width: 28, height: 28, borderRadius: 14, border: 0, background: 'var(--acc)', color: '#fff', display: 'grid', placeItems: 'center', cursor: busy || !text.trim() ? 'default' : 'pointer', opacity: busy || !text.trim() ? 0.5 : 1, flex: '0 0 28px' }}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="12" y1="19" x2="12" y2="5" />
+                    <polyline points="5 12 12 5 19 12" />
+                  </svg>
+                </button>
+              </div>
             </div>
-            {controls}
           </div>
         </div>
       )}
     </>
   );
 }
-
